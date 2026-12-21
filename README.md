@@ -1,51 +1,114 @@
-# Windows 11 ARM on Raspberry Pi CM5
+# Windows 11 ARM na Raspberry Pi CM5
 
-Replicable procedure for installing Windows 11 ARM64 in a libvirt/KVM guest on a Raspberry Pi Compute Module 5, then enabling SSH key login.
+Replikovatelný postup instalace Windows 11 ARM64 do libvirt/KVM guestu na Raspberry Pi Compute Module 5 a zapnutí SSH s přihlášením klíčem.
 
-The GitHub repository is public. Passwords, private keys, and `.env` stay on the local machine only.
+Repozitář je veřejný. Heslo, privátní klíče a `.env` zůstávají jen lokálně.
 
-## What you get
+## Výsledek
 
-- Windows 11 Pro ARM64 guest named `win11`
-- Local administrator account `root`
-- OpenSSH Server with public-key login
-- Guest disk and firmware on the CM5 host
+- Windows 11 Pro ARM64 v guestu `win11`
+- Lokální administrátor `root`
+- OpenSSH Server s přihlášením veřejným klíčem
+- Disk a firmware guestu na hostiteli CM5
 
-## Requirements
+Ověřené přihlášení po instalaci:
 
-- CM5 host reachable over SSH, for example `ssh cm5`
-- libvirt/KVM, UEFI firmware (AAVMF), and a Windows 11 ARM64 ISO
-- VirtIO ARM64 drivers (`viostor`, `vioscsi`, `NetKVM`)
-- A local `.env` file with the guest admin password
-- Your SSH public key, typically `~/.ssh/id_ed25519.pub`
+```bash
+ssh -J cm5 -i ~/.ssh/id_ed25519 root@192.168.122.114
+```
 
-Copy the example env file and set a 12-character password:
+## Požadavky
+
+- CM5 dostupný přes SSH, například `ssh cm5`
+- libvirt/KVM, QEMU aarch64 a UEFI firmware AAVMF
+- ISO Windows 11 ARM64
+- `virtio-win.iso` s ARM64 ovladači `viostor`, `vioscsi` a `NetKVM`
+- Nástroje na hostiteli: `7z`, `sfdisk`, `losetup`, `mkfs.vfat`, `qemu-img`, `virsh`
+- Lokální soubor `.env` s heslem administrátora
+- Veřejný SSH klíč, typicky `~/.ssh/id_ed25519.pub`
 
 ```bash
 cp .env.example .env
 chmod 600 .env
 ```
 
-`.env` is gitignored. Do not commit it.
+Do `.env` patří 12znakové heslo. Soubor je v `.gitignore` a nesmí se commitovat.
 
-## Host layout used here
+## Rozložení na hostiteli
 
-| Item | Path or value |
+| Položka | Hodnota |
 | --- | --- |
-| Guest name | `win11` |
-| Disk | `/var/lib/libvirt/images/USB_SSD/win11.qcow2` |
-| Windows ISO | Windows 11 ARM64 Czech ISO |
-| Driver USB image | FAT32 image with `viostor`, `vioscsi`, `NetKVM`, `parts.txt`, `install.cmd` |
-| Guest NAT address | `192.168.122.114` on libvirt network `default` |
-| Admin user | `root` |
+| Guest | `win11` |
+| CPU / RAM | 2 vCPU, 8 GB |
+| Stroj | `aarch64`, `virt-7.2`, UEFI, TPM 2.0, `ramfb`, VNC |
+| Disk | `/var/lib/libvirt/images/USB_SSD/win11.qcow2`, 180 GB, virtio |
+| Windows ISO | `/home/fedurca/Downloads/Windows11_Client_arm64_cs-cz_26300_9457.iso` |
+| VirtIO ISO | `/var/lib/libvirt/images/virtio-win.iso` |
+| USB s ovladači | `/var/lib/libvirt/images/virtio-arm64.img`, MBR + FAT32, label `VIRTIOARM` |
+| Síť guestu | libvirt `default`, adresa `192.168.122.114` |
+| Administrátor | `root` |
 
-Windows Setup does not see virtio-blk or virtio-scsi CD-ROMs until the ARM64 storage drivers are loaded. The working path is the original ISO plus a partitioned FAT32 driver USB.
+Windows Setup neuvidí virtio-blk disk ani virtio-scsi CD, dokud se nenačtou ARM64 ovladače úložiště. SATA/AHCI na tomto aarch64 `virt` stroji disk ve Windows Setupu nezpřístupnil. Funkční cesta je původní ISO plus rozdělený FAT32 USB s ovladači.
 
-## Install Windows
+## 1. Příprava disku a USB s ovladači
 
-1. Create the guest with UEFI, TPM, virtio disk, virtio network, USB keyboard/tablet, and VNC.
-2. Attach the Windows ISO and the driver USB.
-3. Boot the ISO. In WinPE, load the storage drivers from the USB:
+Na CM5 vytvoř cílový disk:
+
+```bash
+qemu-img create -f qcow2 /var/lib/libvirt/images/USB_SSD/win11.qcow2 180G
+```
+
+Sestav USB obraz s ovladači a instalačními skripty. Skript vytvoří MBR oddíl a FAT32 svazek `VIRTIOARM`:
+
+```bash
+sudo bash scripts/build-driver-usb.sh
+sudo chown libvirt-qemu:kvm /var/lib/libvirt/images/virtio-arm64.img
+```
+
+Na USB mají být adresáře `viostor`, `vioscsi`, `NetKVM` a soubory `parts.txt` a `install.cmd`.
+
+## 2. Vytvoření guestu
+
+Guest potřebuje UEFI, TPM, virtio disk, virtio síť, USB klávesnici a tablet, VNC a připojené Windows ISO i USB s ovladači. CD mechaniky mohou zůstat na virtio-scsi; Setup je bez ovladače stejně neuvidí, proto se ovladače berou z USB.
+
+Příklad vytvoření guestu ve virt-manageru nebo přes `virt-install`:
+
+```bash
+virt-install \
+  --name win11 \
+  --memory 8192 \
+  --vcpus 2 \
+  --arch aarch64 \
+  --machine virt \
+  --cpu host-passthrough \
+  --boot uefi \
+  --tpm backend.type=emulator,backend.version=2.0 \
+  --disk path=/var/lib/libvirt/images/USB_SSD/win11.qcow2,bus=virtio,format=qcow2 \
+  --disk path=/home/fedurca/Downloads/Windows11_Client_arm64_cs-cz_26300_9457.iso,device=cdrom,bus=scsi \
+  --disk path=/var/lib/libvirt/images/virtio-win.iso,device=cdrom,bus=scsi \
+  --disk path=/var/lib/libvirt/images/virtio-arm64.img,bus=usb,format=raw,readonly=on \
+  --network network=default,model=virtio \
+  --graphics vnc,listen=127.0.0.1 \
+  --video ramfb \
+  --input keyboard,bus=usb \
+  --input tablet,bus=usb \
+  --os-variant win11 \
+  --noautoconsole
+```
+
+Nabootuj z Windows ISO. Grafický Setup se zastaví na výběru disku, protože chybí ovladač úložiště:
+
+![Setup hlásí chybějící ovladač](docs/screenshots/01-setup-missing-driver.png)
+
+Místo GUI pokračuj v příkazovém řádku WinPE. Otevři ho v Setupu klávesami Shift+F10, případně z opravného prostředí.
+
+## 3. Načtení ovladačů ve WinPE
+
+USB s ovladači se má hlásit jako `VIRTIOARM`. V tomto běhu to bylo `C:`, Windows ISO `D:`:
+
+![USB VIRTIOARM s ovladači a instalačními skripty](docs/screenshots/02-usb-virtioarm.png)
+
+Načti ovladače:
 
 ```bat
 drvload C:\vioscsi\vioscsi.inf
@@ -53,35 +116,72 @@ drvload C:\viostor\viostor.inf
 drvload C:\NetKVM\netkvm.inf
 ```
 
-4. Partition the virtio disk and apply Windows 11 Pro with the helper scripts:
+Po `drvload viostor.inf` diskpart uvidí cílový disk, tady 180 GB jako Disk 1. USB je Disk 0 o velikosti 64 MB:
+
+![Disk 1 je po načtení viostor vidět](docs/screenshots/03-disk-visible-after-drvload.png)
+
+Pokud má cílový disk jiné číslo, uprav `parts.txt` před spuštěním instalace. Česká klávesnice ve WinPE: dvojtečka je Shift + tečka, lomítko je numerické `/`.
+
+## 4. Rozdělení disku a instalace Windows
+
+Spusť připravené skripty z USB:
 
 ```bat
 diskpart /s C:\parts.txt
 C:\install.cmd
 ```
 
-`scripts/parts.txt` creates the EFI, MSR, and Windows partitions. `scripts/install.cmd` applies image index 2, injects the VirtIO drivers, and writes UEFI boot files.
+`scripts/parts.txt` vytvoří EFI, MSR a oddíl Windows. `scripts/install.cmd` načte ovladače, rozdělí disk, aplikuje `install.wim` index 2, vloží VirtIO ovladače a zapíše UEFI boot.
 
-5. Boot from the virtio disk and finish first boot. If Setup stops on the graphical drive screen, continue from the WinPE command prompt instead of the GUI.
+![Diskpart dokončil oddíly a DISM začíná apply](docs/screenshots/04-diskpart-and-apply.png)
 
-## Create the local admin account
+![DISM aplikuje Windows 11 Pro](docs/screenshots/05-dism-apply.png)
 
-During OOBE, open an elevated prompt with Shift+F10. Load the password from the local `.env` file and create the account:
+Úspěšný konec vypadá takto:
+
+![Ovladače vložené, boot soubory zapsané, INSTALL_DONE](docs/screenshots/06-install-done.png)
+
+Pak nastav boot z disku a spusť guest z virtio disku. ISO může zůstat připojené.
+
+## 5. První start a OOBE
+
+První boot z disku spustí služby a přípravu Windows:
+
+![První boot Windows: Spouštění služeb](docs/screenshots/07-first-boot.png)
+
+OOBE dojde k licenční smlouvě a dalším obrazovkám:
+
+![OOBE: licenční smlouva](docs/screenshots/08-oobe-license.png)
+
+Na libovolné obrazovce OOBE otevři zvýšený příkazový řádek klávesami Shift+F10:
+
+![OOBE administrátorský příkazový řádek](docs/screenshots/09-oobe-admin-cmd.png)
+
+Během OOBE běží dočasný účet `defaultuser0`:
+
+![whoami v OOBE vrací defaultuser0](docs/screenshots/10-oobe-whoami.png)
+
+## 6. Lokální administrátor root
+
+Heslo načti z lokálního `.env`. Do repozitáře, screenshotů ani commitované historie ho nedávej.
 
 ```bat
-net user root <password-from-.env> /add
+net user root <heslo-z-.env> /add
 net localgroup Administrators root /add
+net user root
 ```
 
-Do not put the password in this repository, in screenshots you publish, or in shell history you commit.
+Účet `root` má být aktivní a ve skupině Administrators:
 
-## Enable SSH and install your key
+![Účet root je členem Administrators](docs/screenshots/11-root-administrator.png)
 
-Windows 11 ARM64 may not have OpenSSH Server installed, and the optional capability download can stall during OOBE. The reliable method is the official Win32-OpenSSH ARM64 package.
+## 7. SSH a veřejný klíč
 
-1. Download `OpenSSH-ARM64.zip` from [PowerShell/Win32-OpenSSH releases](https://github.com/PowerShell/Win32-OpenSSH/releases).
-2. Extract it on the guest to `C:\OpenSSH`.
-3. Install and start the service:
+Na Windows 11 ARM64 nemusí být OpenSSH Server nainstalovaný a stažení optional capability může během OOBE uváznout. Spolehlivá cesta je oficiální balík Win32-OpenSSH ARM64.
+
+1. Stáhni `OpenSSH-ARM64.zip` z [PowerShell/Win32-OpenSSH releases](https://github.com/PowerShell/Win32-OpenSSH/releases). V tomto postupu šlo o Win32-OpenSSH 10.4.0.0 ARM64.
+2. Rozbal ho v guestu do `C:\OpenSSH`.
+3. Nainstaluj službu, nastav automatický start a otevři firewall. Totéž dělá `scripts/enable-ssh.cmd`.
 
 ```bat
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\OpenSSH\OpenSSH-ARM64\install-sshd.ps1
@@ -90,8 +190,16 @@ net start sshd
 powershell -NoProfile -Command New-NetFirewallRule -Name sshd -DisplayName sshd -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow
 ```
 
-4. For the administrator account, install the public key into `C:\ProgramData\ssh\administrators_authorized_keys`.
-5. Restrict the file ACL to `SYSTEM` and `Administrators` only:
+![OpenSSH služba sshd je nainstalovaná](docs/screenshots/12-sshd-installed.png)
+
+4. Veřejný klíč administrátora patří do `C:\ProgramData\ssh\administrators_authorized_keys`.
+5. ACL souboru nech jen pro `SYSTEM` a `Administrators`:
+
+```bat
+scripts\enable-ssh.cmd C:\path\to\authorized_keys
+```
+
+Nebo ručně:
 
 ```bat
 icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r
@@ -101,7 +209,7 @@ net stop sshd
 net start sshd
 ```
 
-`sshd_config` must keep:
+V `sshd_config` musí zůstat:
 
 ```
 PubkeyAuthentication yes
@@ -109,19 +217,11 @@ Match Group administrators
        AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
 ```
 
-## Connect
+![Klíč je nahraný, ACL je omezené, sshd běží](docs/screenshots/13-ssh-key-installed.png)
 
-The guest currently uses libvirt NAT, so SSH from another machine goes through the CM5 host:
+## 8. Dokončení OOBE
 
-```bash
-ssh -J cm5 -i ~/.ssh/id_ed25519 root@192.168.122.114
-```
-
-A successful login returns the guest hostname and `desktop-...\root`.
-
-## Finish OOBE
-
-If Setup is still on the OOBE screens after the local admin exists, mark OOBE complete and reboot:
+Pokud OOBE po vytvoření `root` pořád běží, označ ho za dokončené a restartuj guest:
 
 ```bat
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v SkipMachineOOBE /t REG_DWORD /d 1 /f
@@ -130,11 +230,26 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v LaunchUserOOBE 
 shutdown /r /t 0
 ```
 
-After reboot, confirm the desktop is available and that key-based SSH still works.
+Po restartu má být dostupná plocha a SSH klíčem:
 
-## Files
+![Plocha Windows 11 po dokončení instalace](docs/screenshots/14-desktop.png)
 
-- `scripts/parts.txt` — disk layout for the offline install
-- `scripts/install.cmd` — apply Windows, inject VirtIO drivers, write boot files
-- `.env.example` — local password template
-- `.gitignore` — keeps `.env`, disk images, and ISOs out of git
+## Připojení
+
+Guest je na libvirt NAT, takže z jiného stroje se jde přes CM5:
+
+```bash
+ssh -J cm5 -i ~/.ssh/id_ed25519 root@192.168.122.114
+```
+
+Úspěšné přihlášení vrátí hostname guestu a `desktop-...\root`.
+
+## Soubory
+
+- `scripts/build-driver-usb.sh` — sestavení rozděleného FAT32 USB s ARM64 ovladači
+- `scripts/parts.txt` — rozložení disku pro offline instalaci
+- `scripts/install.cmd` — apply Windows, VirtIO ovladače, boot soubory
+- `scripts/enable-ssh.cmd` — instalace sshd a nahrání veřejného klíče
+- `docs/screenshots/` — screenshoty z tohoto postupu
+- `.env.example` — šablona lokálního hesla
+- `.gitignore` — drží mimo git `.env`, ISO a diskové obrazy
