@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+*.iso
+*.wim
+*.qcow2
+*.img
+.DS_Store

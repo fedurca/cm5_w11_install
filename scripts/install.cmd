@@ -1,0 +1,16 @@
+@echo off
+echo Loading VirtIO drivers...
+drvload C:\vioscsi\vioscsi.inf
+drvload C:\viostor\viostor.inf
+drvload C:\NetKVM\netkvm.inf
+echo Partitioning disk 1...
+diskpart /s C:\parts.txt
+echo Applying Windows 11 Pro...
+dism /Apply-Image /ImageFile:D:\sources\install.wim /Index:2 /ApplyDir:W:\
+echo Adding VirtIO drivers to the installed image...
+dism /Image:W:\ /Add-Driver /Driver:C:\viostor\viostor.inf
+dism /Image:W:\ /Add-Driver /Driver:C:\vioscsi\vioscsi.inf
+dism /Image:W:\ /Add-Driver /Driver:C:\NetKVM\netkvm.inf
+echo Writing boot files...
+bcdboot W:\Windows /s S: /f UEFI
+echo INSTALL_DONE
