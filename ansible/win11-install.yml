@@ -1,0 +1,7 @@
+---
+- name: Build unattended media and install Windows 11
+  hosts: cm5_hosts
+  become: true
+  roles:
+    - win11_media
+    - win11_unattended

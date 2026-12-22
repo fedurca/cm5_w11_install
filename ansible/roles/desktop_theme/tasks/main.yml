@@ -1,0 +1,35 @@
+---
+- name: Restore the Raspberry Pi GTK, icon, cursor, and font defaults
+  ansible.builtin.command:
+    cmd: >
+      runuser -u {{ desktop_user }} --
+      env HOME=/home/{{ desktop_user }}
+      XDG_RUNTIME_DIR=/run/user/{{ desktop_uid }}
+      DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ desktop_uid }}/bus
+      gsettings reset {{ item.schema }} {{ item.key }}
+  loop:
+    - { schema: org.gnome.desktop.interface, key: gtk-theme }
+    - { schema: org.gnome.desktop.interface, key: icon-theme }
+    - { schema: org.gnome.desktop.interface, key: cursor-theme }
+    - { schema: org.gnome.desktop.interface, key: font-name }
+    - { schema: org.gnome.desktop.interface, key: color-scheme }
+    - { schema: org.gnome.desktop.wm.preferences, key: button-layout }
+  register: desktop_theme_reset
+  changed_when: false
+
+- name: Read the active icon theme
+  ansible.builtin.command:
+    cmd: >
+      runuser -u {{ desktop_user }} --
+      env HOME=/home/{{ desktop_user }}
+      XDG_RUNTIME_DIR=/run/user/{{ desktop_uid }}
+      DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ desktop_uid }}/bus
+      gsettings get org.gnome.desktop.interface icon-theme
+  register: desktop_icon_theme
+  changed_when: false
+
+- name: Confirm the desktop uses PiXtrix icons
+  ansible.builtin.assert:
+    that:
+      - desktop_icon_theme.stdout | trim == "'PiXtrix'"
+    fail_msg: "Icon theme is {{ desktop_icon_theme.stdout | trim }}, expected PiXtrix"

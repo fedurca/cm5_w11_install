@@ -1,0 +1,17 @@
+[Unit]
+Description=Start and stop the Windows 11 VM with the hypervisor
+Documentation=man:virsh(1)
+Requires=libvirtd.service
+After=libvirtd.service
+After=libvirt-guests.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/win11-vm-power.sh start
+ExecStop=/usr/local/sbin/win11-vm-power.sh stop
+TimeoutStartSec=120
+TimeoutStopSec=240
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,153 @@
+---
+- name: Refuse to touch the production disk unless explicitly requested
+  ansible.builtin.fail:
+    msg: Refusing to install onto the production disk {{ win11_prod_disk }}.
+  when:
+    - win11_disk_path == win11_prod_disk
+    - not (win11_replace_disk | bool)
+
+- name: Refuse to redefine the production VM unless explicitly requested
+  ansible.builtin.fail:
+    msg: Refusing to redefine production VM {{ win11_prod_name }}.
+  when:
+    - win11_vm_name == win11_prod_name
+    - not (win11_replace_disk | bool)
+
+- name: Check whether the target disk already exists
+  ansible.builtin.stat:
+    path: "{{ win11_disk_path }}"
+  register: win11_disk
+
+- name: Stop an existing target VM before replacing its disk
+  ansible.builtin.command:
+    cmd: virsh destroy {{ win11_vm_name }}
+  register: win11_destroy
+  failed_when: false
+  changed_when: win11_destroy.rc == 0
+  when: win11_replace_disk | bool
+
+- name: Create the target disk when it is missing
+  ansible.builtin.command:
+    cmd: qemu-img create -f qcow2 {{ win11_disk_path }} {{ win11_disk_gb }}G
+  args:
+    creates: "{{ win11_disk_path }}"
+
+- name: Replace the target disk when explicitly requested
+  ansible.builtin.command:
+    cmd: qemu-img create -f qcow2 {{ win11_disk_path }} {{ win11_disk_gb }}G
+  when:
+    - win11_replace_disk | bool
+    - win11_disk.stat.exists
+
+- name: Ensure libvirt owns the target disk
+  ansible.builtin.file:
+    path: "{{ win11_disk_path }}"
+    owner: libvirt-qemu
+    group: kvm
+    mode: "0600"
+
+- name: Check whether the target VM is already defined
+  ansible.builtin.command:
+    cmd: virsh dominfo {{ win11_vm_name }}
+  register: win11_dominfo
+  failed_when: false
+  changed_when: false
+
+- name: Undefine the target VM before a forced reinstall
+  ansible.builtin.command:
+    cmd: virsh undefine {{ win11_vm_name }} --nvram
+  when:
+    - win11_replace_disk | bool
+    - win11_dominfo.rc == 0
+
+- name: Define and start the unattended Windows install
+  ansible.builtin.command:
+    cmd: >
+      virt-install
+      --name {{ win11_vm_name }}
+      --memory {{ win11_memory_mb }}
+      --vcpus {{ win11_vcpus }}
+      --arch aarch64
+      --machine virt
+      --cpu host-passthrough
+      --boot uefi,cdrom,hd
+      --tpm backend.type=emulator,backend.version=2.0
+      --disk path={{ win11_disk_path }},bus=virtio,format=qcow2
+      --disk path={{ win11_unattend_iso }},device=cdrom,bus=scsi
+      --disk path={{ win11_media_img }},bus=usb,format=raw,readonly=on
+      --network network=default,model=virtio
+      --graphics vnc,listen=127.0.0.1
+      --video ramfb
+      --input keyboard,bus=usb
+      --input tablet,bus=usb
+      --os-variant win11
+      --noautoconsole
+  when: win11_dominfo.rc != 0 or (win11_replace_disk | bool)
+
+- name: Send a key so UEFI boots the Windows ISO without the prompt
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for i in $(seq 1 30); do
+        virsh send-key {{ win11_vm_name }} KEY_ENTER || true
+        virsh send-key {{ win11_vm_name }} KEY_SPACE || true
+        sleep 1
+      done
+  args:
+    executable: /bin/bash
+  when: win11_dominfo.rc != 0 or (win11_replace_disk | bool)
+
+- name: Wait until the installer writes the guest disk
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      deadline=$((SECONDS + 2400))
+      while (( SECONDS < deadline )); do
+        size="$(stat -c %s {{ win11_disk_path }})"
+        if [[ "${size}" -gt 4000000000 ]]; then
+          exit 0
+        fi
+        sleep 15
+      done
+      echo "installer did not write {{ win11_disk_path }}" >&2
+      exit 1
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Boot the installed disk instead of the installer ISO
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      virsh destroy {{ win11_vm_name }} || true
+      virt-xml {{ win11_vm_name }} --edit --boot hd,cdrom
+      virsh start {{ win11_vm_name }}
+  args:
+    executable: /bin/bash
+
+- name: Wait until the guest answers SSH
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      deadline=$((SECONDS + {{ win11_install_timeout_sec }}))
+      while (( SECONDS < deadline )); do
+        ip="$(virsh domifaddr {{ win11_vm_name }} --source arp 2>/dev/null | awk '/ipv4/ {print $4}' | cut -d/ -f1 | head -1)"
+        if [[ -z "${ip}" ]]; then
+          ip="$(virsh domifaddr {{ win11_vm_name }} --source lease 2>/dev/null | awk '/ipv4/ {print $4}' | cut -d/ -f1 | head -1)"
+        fi
+        if [[ -n "${ip}" ]] && timeout 2 bash -c "echo >/dev/tcp/${ip}/22"; then
+          echo "${ip}"
+          exit 0
+        fi
+        sleep 10
+      done
+      echo "SSH did not become ready for {{ win11_vm_name }}" >&2
+      exit 1
+  args:
+    executable: /bin/bash
+  register: win11_guest_ip
+  changed_when: false
+
+- name: Record the installed guest address
+  ansible.builtin.set_fact:
+    win11_installed_ip: "{{ win11_guest_ip.stdout | trim }}"

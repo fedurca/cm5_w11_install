@@ -244,6 +244,24 @@ ssh -J cm5 -i ~/.ssh/id_ed25519 root@192.168.122.114
 
 Úspěšné přihlášení vrátí hostname guestu a `desktop-...\root`.
 
+## Ansible
+
+Playbooky jsou v `ansible/`. Heslo administrátora se bere jen z lokálního `.env` nebo z prostředí `WIN11_ADMIN_PASSWORD`. Do gitu nepatří `.env`, `ansible/secrets.yml` ani vygenerované answer soubory.
+
+Provozní stav hypervizoru, bez přeinstalace produkční VM:
+
+```bash
+./scripts/run-ansible.sh ansible/site.yml
+```
+
+Unattended instalace Windows 11. Výchozí cíl je testovací guest `win11-unattend`, ne produkční `win11`. Playbook odmítne sáhnout na produkční disk, dokud to výslovně nepovolíš.
+
+```bash
+./scripts/run-ansible.sh ansible/win11-install.yml
+```
+
+Instalace sestaví boot ISO s ovladači VirtIO, upraví Windows Setup tak, aby sám aplikoval image index 2, po zápisu disku nabootuje z disku a počká na SSH klíčem.
+
 ## Soubory
 
 - `scripts/build-driver-usb.sh` — sestavení rozděleného FAT32 USB s ARM64 ovladači
@@ -253,3 +271,5 @@ ssh -J cm5 -i ~/.ssh/id_ed25519 root@192.168.122.114
 - `docs/screenshots/` — screenshoty z tohoto postupu
 - `.env.example` — šablona lokálního hesla
 - `.gitignore` — drží mimo git `.env`, ISO a diskové obrazy
+- `ansible/` — playbooky pro hypervizor a unattended instalaci Windows 11
+- `scripts/run-ansible.sh` — spuštění playbooku s heslem z lokálního `.env`

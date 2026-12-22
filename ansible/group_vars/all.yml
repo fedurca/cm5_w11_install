@@ -1,0 +1,38 @@
+---
+# Public, non-secret settings for the CM5 hypervisor.
+# Passwords stay in the local .env or ansible/secrets.yml. Neither file is committed.
+
+desktop_user: fedurca
+desktop_uid: 1000
+
+win11_admin_user: root
+win11_admin_password: "{{ lookup('ansible.builtin.env', 'WIN11_ADMIN_PASSWORD') }}"
+win11_image_index: 2
+win11_image_name: Windows 11 Pro
+win11_locale: cs-CZ
+win11_input_locale: "0405:00000405"
+
+win11_iso: /var/lib/libvirt/images/Windows11_Client_arm64_cs-cz_26300_9457.iso
+win11_virtio_iso: /var/lib/libvirt/images/virtio-win.iso
+win11_media_img: /var/lib/libvirt/images/virtio-arm64-unattend.img
+win11_unattend_iso: /var/lib/libvirt/images/win11-unattend.iso
+win11_openssh_url: https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.0.0.0p2-Preview/OpenSSH-ARM64.zip
+
+# Production guest. The install playbook never targets this disk unless explicitly overridden.
+win11_prod_name: win11
+win11_prod_disk: /var/lib/libvirt/images/win11.qcow2
+
+# Default unattended target is a disposable guest, not production.
+win11_vm_name: win11-unattend
+win11_disk_path: /var/lib/libvirt/images/win11-unattend.qcow2
+win11_disk_gb: 64
+win11_memory_mb: 4096
+win11_vcpus: 2
+win11_replace_disk: false
+win11_install_timeout_sec: 5400
+
+win11_ssh_public_key_file: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+
+xrdp_nla_repo: https://github.com/speidy/xrdp.git
+xrdp_nla_branch: nla-authentication
+gss_ntlmssp_version: "1.3.2"

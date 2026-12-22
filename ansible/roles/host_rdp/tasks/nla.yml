@@ -1,0 +1,104 @@
+---
+- name: Install NLA build dependencies
+  ansible.builtin.apt:
+    name:
+      - autoconf
+      - automake
+      - libtool
+      - pkg-config
+      - libssl-dev
+      - libpam0g-dev
+      - libkrb5-dev
+      - libx11-dev
+      - libxfixes-dev
+      - libxrandr-dev
+      - libxkbfile-dev
+      - libjpeg-dev
+      - libopus-dev
+      - libfuse3-dev
+      - libpixman-1-dev
+      - libmp3lame-dev
+      - libx264-dev
+      - libopenh264-dev
+      - libunistring-dev
+      - nasm
+      - git
+    state: present
+    update_cache: true
+
+- name: Clone gss-ntlmssp
+  ansible.builtin.git:
+    repo: https://github.com/gssapi/gss-ntlmssp.git
+    dest: /usr/local/src/gss-ntlmssp
+    version: "v{{ gss_ntlmssp_version }}"
+    depth: 1
+
+- name: Build and install gss-ntlmssp
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cd /usr/local/src/gss-ntlmssp
+      autoreconf -fi
+      ./configure --prefix=/usr/local --sysconfdir=/etc --without-manpages --without-wbclient
+      make -j"$(nproc)"
+      make install
+      ldconfig
+    creates: /usr/local/lib/gssntlmssp/gssntlmssp.so
+  args:
+    executable: /bin/bash
+
+- name: Register the NTLM GSSAPI mechanism
+  ansible.builtin.copy:
+    dest: /etc/gss/mech.d/ntlmssp.conf
+    mode: "0644"
+    content: |
+      gssntlmssp_v1		1.3.6.1.4.1.311.2.2.10		/usr/local/lib/gssntlmssp/gssntlmssp.so
+
+- name: Clone the XRDP NLA branch
+  ansible.builtin.git:
+    repo: "{{ xrdp_nla_repo }}"
+    dest: /usr/local/src/xrdp-nla
+    version: "{{ xrdp_nla_branch }}"
+    depth: 1
+
+- name: Build XRDP with NLA
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cd /usr/local/src/xrdp-nla
+      ./bootstrap
+      ./configure --prefix=/usr/local --sysconfdir=/etc --localstatedir=/var \
+        --enable-nla --enable-ipv6 --enable-jpeg --enable-fuse --enable-rfxcodec \
+        --enable-mp3lame --enable-opus --enable-x264 --enable-openh264 \
+        --enable-painter --enable-pam --enable-pam-config=debian --enable-vsock --enable-pixman \
+        --with-socketdir=/run/xrdp/sockdir \
+        CFLAGS="-g -O2 -Wall -Wno-error=type-limits"
+      make -j"$(nproc)"
+    args:
+      executable: /bin/bash
+    creates: /usr/local/src/xrdp-nla/xrdp/xrdp
+
+- name: Apply the NLA PAM autologin fix
+  ansible.builtin.script: nla-autologin.patch.py
+  args:
+    executable: /usr/bin/python3
+
+- name: Rebuild XRDP after the autologin fix
+  ansible.builtin.command:
+    cmd: make -C /usr/local/src/xrdp-nla -j {{ ansible_processor_vcpus | default(2) }}
+
+- name: Install the NLA XRDP build without replacing the working session config
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cp -a /etc/xrdp/xrdp.ini /tmp/xrdp.ini.keep
+      cp -a /etc/xrdp/sesman.ini /tmp/sesman.ini.keep
+      cp -a /etc/xrdp/startwm.sh /tmp/startwm.sh.keep
+      make -C /usr/local/src/xrdp-nla install
+      cp -a /tmp/xrdp.ini.keep /etc/xrdp/xrdp.ini
+      cp -a /tmp/sesman.ini.keep /etc/xrdp/sesman.ini
+      cp -a /tmp/startwm.sh.keep /etc/xrdp/startwm.sh
+      ldconfig
+    args:
+      executable: /bin/bash
+      creates: /usr/local/sbin/xrdp

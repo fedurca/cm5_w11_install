@@ -1,0 +1,103 @@
+---
+- name: Install the headless desktop restore script
+  ansible.builtin.copy:
+    src: restore-labwc-1920
+    dest: /usr/local/sbin/restore-labwc-1920
+    mode: "0755"
+
+- name: Install the desktop restore service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - restore-labwc-1920.service
+    - restore-labwc-1920.timer
+  notify: Reload systemd
+
+- name: Enable the desktop restore timer
+  ansible.builtin.systemd:
+    name: restore-labwc-1920.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Ensure the user systemd directory exists
+  ansible.builtin.file:
+    path: "/home/{{ desktop_user }}/.config/systemd/user"
+    state: directory
+    owner: "{{ desktop_user }}"
+    group: "{{ desktop_user }}"
+    mode: "0700"
+
+- name: Install the XRDP WayVNC user service
+  ansible.builtin.copy:
+    src: wayvnc-xrdp.service
+    dest: "/home/{{ desktop_user }}/.config/systemd/user/wayvnc-xrdp.service"
+    owner: "{{ desktop_user }}"
+    group: "{{ desktop_user }}"
+    mode: "0644"
+
+- name: Enable the XRDP WayVNC user service
+  ansible.builtin.command:
+    cmd: >
+      runuser -u {{ desktop_user }} --
+      env XDG_RUNTIME_DIR=/run/user/{{ desktop_uid }}
+      systemctl --user enable --now wayvnc-xrdp.service
+  register: wayvnc_enable
+  changed_when: "'Created symlink' in wayvnc_enable.stderr or 'Created symlink' in wayvnc_enable.stdout"
+
+- name: Check whether the NLA XRDP build is already installed
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/xrdp -v
+  register: xrdp_nla_version
+  failed_when: false
+  changed_when: false
+
+- name: Build and install XRDP with NLA when it is missing
+  ansible.builtin.include_tasks: nla.yml
+  when: xrdp_nla_version.rc != 0 or ('--enable-nla' not in xrdp_nla_version.stdout)
+
+- name: Keep the Labwc session and NLA settings in xrdp.ini
+  ansible.builtin.include_tasks: xrdp-ini.yml
+
+- name: Point systemd at the NLA XRDP binaries
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/xrdp.service.d/nla.conf
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=NTLM_USER_FILE=/etc/xrdp/nla/ntlm-users
+      Environment=NETBIOS_COMPUTER_NAME={{ ansible_hostname }}
+      Environment=NETBIOS_DOMAIN_NAME={{ ansible_hostname }}
+      ExecStart=
+      ExecStart=/usr/local/sbin/xrdp $XRDP_OPTIONS --nodaemon
+  notify: Restart xrdp
+
+- name: Point systemd at the NLA session manager
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/xrdp-sesman.service.d/nla.conf
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=/usr/local/sbin/xrdp-sesman $SESMAN_OPTIONS --nodaemon
+  notify: Restart xrdp
+
+- name: Ensure the NTLM verifier directory exists
+  ansible.builtin.file:
+    path: /etc/xrdp/nla
+    state: directory
+    owner: root
+    group: xrdp
+    mode: "0750"
+
+- name: Leave any existing NTLM verifier file untouched
+  ansible.builtin.stat:
+    path: /etc/xrdp/nla/ntlm-users
+  register: ntlm_users
+
+- name: Note when the host-local NTLM verifier is missing
+  ansible.builtin.debug:
+    msg: Create /etc/xrdp/nla/ntlm-users on the host. Do not put that password in git.
+  when: not ntlm_users.stat.exists

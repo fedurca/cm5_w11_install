@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend"
+          xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-International-Core-WinPE"
+               processorArchitecture="arm64"
+               publicKeyToken="31bf3856ad364e35"
+               language="neutral"
+               versionScope="nonSxS">
+      <SetupUILanguage>
+        <UILanguage>{{ win11_locale }}</UILanguage>
+      </SetupUILanguage>
+      <InputLocale>{{ win11_input_locale }}</InputLocale>
+      <SystemLocale>{{ win11_locale }}</SystemLocale>
+      <UILanguage>{{ win11_locale }}</UILanguage>
+      <UserLocale>{{ win11_locale }}</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Setup"
+               processorArchitecture="arm64"
+               publicKeyToken="31bf3856ad364e35"
+               language="neutral"
+               versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Path>cmd.exe /c "for %i in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %i:\unattend-install.cmd call %i:\unattend-install.cmd"</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+</unattend>

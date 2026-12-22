@@ -1,0 +1,180 @@
+---
+- name: Require the Windows ISO and VirtIO ISO on the hypervisor
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: win11_media_inputs
+  loop:
+    - "{{ win11_iso }}"
+    - "{{ win11_virtio_iso }}"
+
+- name: Fail when install inputs are missing
+  ansible.builtin.fail:
+    msg: "Missing {{ item.item }}"
+  when: not item.stat.exists
+  loop: "{{ win11_media_inputs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Require the controller public key
+  ansible.builtin.stat:
+    path: "{{ win11_ssh_public_key_file }}"
+  register: win11_pubkey
+  delegate_to: localhost
+  become: false
+
+- name: Fail when the controller public key is missing
+  ansible.builtin.fail:
+    msg: "Missing {{ win11_ssh_public_key_file }}"
+  when: not win11_pubkey.stat.exists
+
+- name: Require a local admin password from the environment
+  ansible.builtin.fail:
+    msg: WIN11_ADMIN_PASSWORD is empty. Load it from the local .env; do not commit it.
+  when: win11_admin_password | length == 0
+  no_log: true
+
+- name: Install media build tools
+  ansible.builtin.apt:
+    name:
+      - dosfstools
+      - fdisk
+      - p7zip-full
+      - qemu-utils
+      - virtinst
+      - gdisk
+    state: present
+    update_cache: true
+
+- name: Create a working directory for the unattended USB
+  ansible.builtin.file:
+    path: /var/tmp/win11-unattend-media
+    state: directory
+    mode: "0700"
+
+- name: Download the ARM64 OpenSSH package
+  ansible.builtin.get_url:
+    url: "{{ win11_openssh_url }}"
+    dest: /var/tmp/win11-unattend-media/OpenSSH-ARM64.zip
+    mode: "0644"
+
+- name: Render the WinPE answer file on the hypervisor only
+  ansible.builtin.template:
+    src: autounattend.xml.j2
+    dest: /var/tmp/win11-unattend-media/autounattend.xml
+    mode: "0600"
+  no_log: true
+
+- name: Render the OOBE answer file on the hypervisor only
+  ansible.builtin.template:
+    src: oobe-unattend.xml.j2
+    dest: /var/tmp/win11-unattend-media/oobe-unattend.xml
+    mode: "0600"
+  no_log: true
+
+- name: Copy the unattended install scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/var/tmp/win11-unattend-media/{{ item }}"
+    mode: "0644"
+  loop:
+    - unattend-install.cmd
+    - SetupComplete.cmd
+
+- name: Stage the public key for the guest
+  ansible.builtin.copy:
+    src: "{{ win11_ssh_public_key_file }}"
+    dest: /var/tmp/win11-unattend-media/authorized_keys
+    mode: "0644"
+
+- name: Install the unattended USB build script
+  ansible.builtin.copy:
+    src: build-unattend-usb.sh
+    dest: /usr/local/sbin/build-unattend-usb.sh
+    mode: "0755"
+
+- name: Build the unattended driver USB image
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/build-unattend-usb.sh
+  environment:
+    VIRTIO_ISO: "{{ win11_virtio_iso }}"
+    IMG: "{{ win11_media_img }}"
+    STAGE: /var/tmp/win11-unattend-media
+
+- name: Ensure libvirt can read the unattended USB image
+  ansible.builtin.file:
+    path: "{{ win11_media_img }}"
+    owner: libvirt-qemu
+    group: kvm
+    mode: "0644"
+
+- name: Make staged install files readable by Windows Setup
+  ansible.builtin.file:
+    path: "/var/tmp/win11-unattend-media/{{ item }}"
+    mode: "0644"
+  loop:
+    - autounattend.xml
+    - oobe-unattend.xml
+    - unattend-install.cmd
+    - SetupComplete.cmd
+    - authorized_keys
+    - OpenSSH-ARM64.zip
+
+- name: Stage VirtIO drivers for the boot ISO
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      rm -rf /var/tmp/win11-unattend-media/drivers /var/tmp/win11-unattend-media/virtio-extract
+      mkdir -p /var/tmp/win11-unattend-media/drivers/viostor /var/tmp/win11-unattend-media/drivers/vioscsi /var/tmp/win11-unattend-media/drivers/NetKVM /var/tmp/win11-unattend-media/virtio-extract
+      7z x -y -o/var/tmp/win11-unattend-media/virtio-extract "{{ win11_virtio_iso }}" viostor/w11/ARM64 vioscsi/w11/ARM64 NetKVM/w11/ARM64 >/dev/null
+      cp -a /var/tmp/win11-unattend-media/virtio-extract/viostor/w11/ARM64/. /var/tmp/win11-unattend-media/drivers/viostor/
+      cp -a /var/tmp/win11-unattend-media/virtio-extract/vioscsi/w11/ARM64/. /var/tmp/win11-unattend-media/drivers/vioscsi/
+      cp -a /var/tmp/win11-unattend-media/virtio-extract/NetKVM/w11/ARM64/. /var/tmp/win11-unattend-media/drivers/NetKVM/
+      printf 'VIRTIOARM\n' > /var/tmp/win11-unattend-media/VIRTIOARM.tag
+  args:
+    executable: /bin/bash
+
+- name: Copy the Windows Setup boot image to a writable path
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      mkdir -p /mnt/winiso
+      mountpoint -q /mnt/winiso || mount -o loop,ro "{{ win11_iso }}" /mnt/winiso
+      cp /mnt/winiso/sources/boot.wim /var/tmp/win11-unattend-media/boot.wim
+      chmod u+w /var/tmp/win11-unattend-media/boot.wim
+      umount /mnt/winiso
+  args:
+    executable: /bin/bash
+
+- name: Install the boot image patch script
+  ansible.builtin.copy:
+    src: patch-bootwim.sh
+    dest: /usr/local/sbin/patch-bootwim.sh
+    mode: "0755"
+
+- name: Start the unattended installer from Windows Setup
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/patch-bootwim.sh
+  environment:
+    BOOT_WIM: /var/tmp/win11-unattend-media/boot.wim
+    INSTALL_CMD: /var/tmp/win11-unattend-media/unattend-install.cmd
+
+- name: Install the unattended ISO build script
+  ansible.builtin.copy:
+    src: build-unattend-iso.sh
+    dest: /usr/local/sbin/build-unattend-iso.sh
+    mode: "0755"
+
+- name: Build a boot ISO that carries the unattended files
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/build-unattend-iso.sh
+  environment:
+    SRC_ISO: "{{ win11_iso }}"
+    OUT_ISO: "{{ win11_unattend_iso }}"
+    STAGE: /var/tmp/win11-unattend-media
+
+- name: Ensure libvirt can read the unattended boot ISO
+  ansible.builtin.file:
+    path: "{{ win11_unattend_iso }}"
+    owner: libvirt-qemu
+    group: kvm
+    mode: "0640"

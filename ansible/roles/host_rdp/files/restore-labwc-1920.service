@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore labwc headless desktop to 1920x1080 when RDP is idle
+
+[Service]
+Type=oneshot
+User=fedurca
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/local/sbin/restore-labwc-1920

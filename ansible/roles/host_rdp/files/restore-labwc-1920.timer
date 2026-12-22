@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the labwc desktop at 1920x1080 when RDP is disconnected
+
+[Timer]
+OnBootSec=20
+OnUnitActiveSec=5
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

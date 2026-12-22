@@ -1,0 +1,15 @@
+[Unit]
+Description=Share the live labwc desktop with XRDP
+ConditionFileIsExecutable=/usr/bin/wayvnc
+After=dbus.service
+
+[Service]
+ExecStartPre=/usr/bin/test -S %t/wayland-0 -o -S %t/wayland-1
+ExecStart=/usr/bin/rpi-connect-env /usr/bin/wayvnc --render-cursor --disable-resizing --name=CM5-labwc --socket=%t/wayvnc-xrdp-ctl.sock 127.0.0.1:5910 [::1]:5910
+ExecStop=/usr/bin/wayvncctl --socket=%t/wayvnc-xrdp-ctl.sock wayvnc-exit
+ExecStopPost=/usr/bin/rm -f %t/wayvnc-xrdp-ctl.sock
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

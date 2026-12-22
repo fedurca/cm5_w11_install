@@ -1,0 +1,11 @@
+#!/bin/sh
+# Restore the headless labwc output after an RDP client resized it.
+if ss -tn state established "( sport = :5910 or dport = :5910 )" | grep -q 5910; then
+  exit 0
+fi
+export XDG_RUNTIME_DIR=/run/user/1000
+export WAYLAND_DISPLAY=wayland-0
+current=$(/usr/bin/wlr-randr 2>/dev/null | awk '/current/ {print $1; exit}')
+if [ "$current" != "1920x1080" ]; then
+  /usr/bin/wlr-randr --output NOOP-1 --custom-mode 1920x1080 >/dev/null 2>&1 || true
+fi

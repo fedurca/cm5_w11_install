@@ -1,0 +1,9 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart xrdp
+  ansible.builtin.systemd:
+    name: xrdp
+    state: restarted

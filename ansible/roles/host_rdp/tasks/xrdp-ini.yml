@@ -1,0 +1,13 @@
+---
+- name: Confirm the Labwc session is present
+  ansible.builtin.command:
+    cmd: grep -q '^\[Labwc\]' /etc/xrdp/xrdp.ini
+  changed_when: false
+
+- name: Ensure NLA stays enabled for saved RDP credentials
+  ansible.builtin.lineinfile:
+    path: /etc/xrdp/xrdp.ini
+    regexp: "^enable_nla="
+    insertafter: "^security_layer="
+    line: enable_nla=true
+  notify: Restart xrdp

@@ -6,3 +6,10 @@
 *.qcow2
 *.img
 .DS_Store
+ansible/secrets.yml
+ansible/*.retry
+ansible/.vault_pass
+**/autounattend.xml
+**/unattend.xml
+**/*authorized_keys
+!**/*.pub

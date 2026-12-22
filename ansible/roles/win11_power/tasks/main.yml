@@ -1,0 +1,19 @@
+---
+- name: Install the VM power script
+  ansible.builtin.copy:
+    src: win11-vm-power.sh
+    dest: /usr/local/sbin/win11-vm-power.sh
+    mode: "0755"
+
+- name: Install the VM power service
+  ansible.builtin.copy:
+    src: win11-vm.service
+    dest: /etc/systemd/system/win11-vm.service
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable the VM power service
+  ansible.builtin.systemd:
+    name: win11-vm.service
+    enabled: true
+    daemon_reload: true

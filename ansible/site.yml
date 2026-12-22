@@ -1,0 +1,8 @@
+---
+- name: Apply the CM5 hypervisor desktop and VM power configuration
+  hosts: cm5_hosts
+  become: true
+  roles:
+    - desktop_theme
+    - win11_power
+    - host_rdp
